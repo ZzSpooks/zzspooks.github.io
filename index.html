@@ -512,12 +512,15 @@
                     <p class="section-desc">
                         Suivi automatisé des actualités de la <strong>CNIL</strong> concernant la cybersécurité,
                         la conformité RGPD et la protection des données personnelles.
+                        Le flux RSS est collecté par un scénario <strong>Make</strong>, résumé et classé
+                        par l'IA <strong>Groq</strong>, puis publié ici automatiquement.
+                        <a href="veille-architecture.html" class="veille-link">Architecture &amp; flux du dispositif ↗</a>
                     </p>
                 </header>
 
                 <div class="veille-toolbar reveal">
                     <div class="veille-status">
-                        <span class="cnil-badge">RSS · CNIL</span>
+                        <span class="cnil-badge">RSS · Make · Groq</span>
                         <span id="veille-status-text">Initialisation du flux...</span>
                     </div>
                     <button id="veille-refresh-btn" type="button" class="btn btn-ghost">

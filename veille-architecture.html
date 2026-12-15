@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Veille technologique automatisée – Architecture et flux | Mathis Gomes</title>
+    <meta name="description" content="Architecture, diagramme de séquence, flux et contrôle par les logs du dispositif de veille CNIL automatisé (Make + Groq + GitHub Pages).">
+    <link rel="icon" href="assets/img/icone.jpg">
+    <link rel="stylesheet" href="css/variables.css">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            line-height: 1.65;
+        }
+        main { max-width: 980px; margin: 0 auto; padding: 48px 24px 96px; }
+        a { color: var(--accent-cyan); }
+        .back { font-family: var(--font-mono); font-size: 0.85rem; text-decoration: none; }
+        .eyebrow { font-family: var(--font-mono); color: var(--accent-cyan); font-size: 0.8rem; letter-spacing: 0.08em; text-transform: uppercase; }
+        h1 { font-size: clamp(1.7rem, 4vw, 2.4rem); line-height: 1.2; margin: 8px 0 12px; }
+        h2 { font-size: 1.4rem; margin: 56px 0 8px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+        h2 .num { font-family: var(--font-mono); color: var(--accent-cyan); margin-right: 10px; }
+        h3 { font-size: 1.05rem; margin: 28px 0 6px; }
+        p, li { color: var(--text-secondary); }
+        strong { color: var(--text-primary); }
+        code { font-family: var(--font-mono); font-size: 0.85em; background: var(--bg-surface); padding: 1px 6px; border-radius: 4px; color: var(--accent-cyan-hover); }
+        .lead { font-size: 1.05rem; max-width: 72ch; }
+        .diagram {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: 20px;
+            margin: 18px 0;
+            overflow-x: auto;
+        }
+        .diagram .mermaid { display: flex; justify-content: center; }
+        .caption { font-size: 0.82rem; color: var(--text-muted); text-align: center; margin-top: 8px; }
+        table { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 0.9rem; }
+        th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border-subtle); vertical-align: top; }
+        th { color: var(--text-primary); font-weight: 600; background: var(--bg-surface); }
+        td { color: var(--text-secondary); }
+        pre {
+            background: var(--bg-secondary);
+            border: 1px solid var(--border-subtle);
+            border-radius: var(--radius-md);
+            padding: 16px;
+            overflow-x: auto;
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            line-height: 1.55;
+            color: var(--text-secondary);
+        }
+        .ok { color: var(--status-success); }
+        .warn { color: var(--status-warning); }
+        .err { color: var(--status-error); }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin: 16px 0; }
+        .card { background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: 16px; }
+        .card h3 { margin-top: 0; }
+        .card p { margin: 0; font-size: 0.9rem; }
+        @media print {
+            body { background: #fff; color: #000; }
+            p, li, td { color: #222; }
+            .diagram, pre, .card { background: #fafafa; border-color: #ccc; }
+            .back { display: none; }
+        }
+    </style>
+</head>
+<body>
+<main>
+    <a class="back" href="index.html#veille">← Retour au portfolio</a>
+
+    <header>
+        <p class="eyebrow">BTS SIO SLAM · Assignment</p>
+        <h1>Veille technologique automatisée – Architecture et flux</h1>
+        <p class="lead">
+            Ce dispositif récupère automatiquement les publications de la <strong>CNIL</strong>
+            (flux RSS), les fait <strong>résumer et classer par une IA</strong> (API Groq) au sein
+            d'un scénario <strong>Make</strong>, puis publie le résultat sous forme de fichier JSON
+            dans le dépôt GitHub du portfolio. Le site, hébergé sur <strong>GitHub Pages</strong>,
+            affiche ces articles dans la section « Veille ».
+        </p>
+    </header>
+
+    <!-- ===================================================== 1 -->
+    <h2><span class="num">01</span>Schéma d'infrastructure / d'architecture</h2>
+    <p>
+        Le dispositif repose sur cinq briques, toutes en SaaS : aucune machine n'est à administrer.
+        La clé API Groq et le jeton GitHub restent stockés <strong>uniquement dans Make</strong>
+        (connexions chiffrées) ; ils n'apparaissent jamais dans le code public du portfolio.
+    </p>
+    <div class="diagram">
+        <pre class="mermaid">
+flowchart TB
+    subgraph SRC["Source d'information"]
+        CNIL["CNIL<br/>cnil.fr/fr/rss.xml<br/>(RSS 2.0 / XML)"]
+    end
+
+    subgraph MAKE["Make.com — Scénario « Veille CNIL »"]
+        direction LR
+        T(["⏱ Planificateur<br/>toutes les 6 h"])
+        R["RSS<br/>Retrieve RSS feed items<br/>(6 derniers articles)"]
+        H["HTTP<br/>Make a request<br/>POST Groq"]
+        P["JSON<br/>Parse JSON<br/>(résumé, catégorie, criticité)"]
+        A["Array aggregator<br/>+ Create JSON"]
+        G1["HTTP<br/>GET sha du fichier"]
+        G2["HTTP<br/>PUT data/veille.json"]
+        E[/"Error handler<br/>Break + e‑mail d'alerte"/]
+        T --> R --> H --> P --> A --> G1 --> G2
+        H -. erreur .-> E
+        G2 -. erreur .-> E
+    end
+
+    subgraph AI["Groq Cloud"]
+        LLM["API OpenAI‑compatible<br/>/openai/v1/chat/completions<br/>modèle openai/gpt-oss-20b"]
+    end
+
+    subgraph GH["GitHub"]
+        REPO[("Dépôt<br/>zzspooks.github.io<br/>data/veille.json")]
+        PAGES["GitHub Pages<br/>(build + CDN HTTPS)"]
+        REPO -- "push → déploiement auto" --> PAGES
+    end
+
+    subgraph CLIENT["Poste du visiteur"]
+        NAV["Navigateur<br/>index.html + js/veille-cnil.js"]
+    end
+
+    CNIL -- "HTTPS GET" --> R
+    H -- "HTTPS POST<br/>Bearer clé Groq" --> LLM
+    LLM -- "JSON" --> H
+    G1 -- "REST API<br/>Bearer token GitHub" --> REPO
+    G2 -- "REST API (commit)" --> REPO
+    NAV -- "HTTPS GET ./data/veille.json" --> PAGES
+        </pre>
+        <p class="caption">Figure 1 — Architecture du dispositif de veille automatisée</p>
+    </div>
+
+    <div class="grid">
+        <div class="card"><h3>CNIL (source)</h3><p>Flux RSS public listant les actualités : RGPD, cybersécurité, sanctions, recommandations.</p></div>
+        <div class="card"><h3>Make (orchestrateur)</h3><p>Plateforme no‑code qui planifie, enchaîne les modules, gère les erreurs et historise chaque exécution.</p></div>
+        <div class="card"><h3>Groq (IA)</h3><p>Inférence LLM très rapide : résume chaque article en français, attribue une catégorie et une criticité.</p></div>
+        <div class="card"><h3>GitHub (stockage + hébergement)</h3><p>Le fichier <code>data/veille.json</code> est versionné ; chaque mise à jour est un commit, puis Pages redéploie le site.</p></div>
+        <div class="card"><h3>Portfolio (affichage)</h3><p><code>js/veille-cnil.js</code> lit le JSON, affiche les cartes et protège le rendu contre le XSS.</p></div>
+    </div>
+
+    <!-- ===================================================== 2 -->
+    <h2><span class="num">02</span>Diagramme de séquence</h2>
+    <p>
+        Le diagramme distingue deux temps indépendants : la <strong>collecte</strong> (côté Make,
+        déclenchée par le planificateur) et la <strong>consultation</strong> (côté visiteur).
+        Le visiteur ne déclenche jamais d'appel à l'IA : il lit un fichier statique déjà prêt.
+    </p>
+    <div class="diagram">
+        <pre class="mermaid">
+sequenceDiagram
+    autonumber
+    participant S as Planificateur Make
+    participant M as Scénario Make
+    participant C as CNIL (RSS)
+    participant Q as API Groq
+    participant G as API GitHub
+    participant P as GitHub Pages
+    participant V as Navigateur visiteur
+
+    rect rgba(0,212,255,0.08)
+    Note over S,G: Temps 1 — Collecte et enrichissement (toutes les 6 h)
+    S->>M: Déclenchement planifié
+    M->>C: GET /fr/rss.xml
+    C-->>M: 200 OK — XML (items)
+    loop Pour chaque article (max 6)
+        M->>Q: POST /chat/completions (titre + description)
+        alt Réponse correcte
+            Q-->>M: 200 OK — {resume, categorie, criticite}
+        else Erreur (429 quota, 5xx)
+            Q-->>M: Code d'erreur
+            M->>M: Error handler : retry / Break + alerte mail
+        end
+    end
+    M->>M: Agrégation + construction de veille.json (meta + items)
+    M->>G: GET /contents/data/veille.json
+    G-->>M: 200 OK — sha actuel
+    M->>G: PUT /contents/data/veille.json (contenu base64 + sha)
+    G-->>M: 200 OK — commit créé
+    G->>P: Déclenche le déploiement Pages
+    end
+
+    rect rgba(99,102,241,0.08)
+    Note over V,P: Temps 2 — Consultation du portfolio (à chaque visite)
+    V->>P: GET index.html, js/veille-cnil.js
+    P-->>V: Fichiers statiques
+    V->>V: Affiche les skeletons
+    V->>P: GET ./data/veille.json
+    alt Fichier disponible
+        P-->>V: 200 OK — JSON
+        V->>V: Rendu des cartes + console.info (log)
+    else Erreur réseau / 404
+        P-->>V: Erreur
+        V->>V: Message d'erreur + bouton Réessayer + console.error
+    end
+    end
+        </pre>
+        <p class="caption">Figure 2 — Séquence des échanges entre les composants</p>
+    </div>
+
+    <!-- ===================================================== 3 -->
+    <h2><span class="num">03</span>Explication des principaux flux</h2>
+    <table>
+        <thead>
+            <tr><th>#</th><th>Flux</th><th>Protocole / format</th><th>Rôle</th></tr>
+        </thead>
+        <tbody>
+            <tr><td>F1</td><td>Planificateur → Scénario Make</td><td>Interne Make (cron)</td><td>Lance le scénario toutes les 6 heures, sans intervention humaine.</td></tr>
+            <tr><td>F2</td><td>Make → CNIL</td><td>HTTPS GET, RSS 2.0 (XML)</td><td>Collecte des derniers articles : titre, lien, description, date de publication.</td></tr>
+            <tr><td>F3</td><td>Make → Groq</td><td>HTTPS POST, JSON (API compatible OpenAI), authentification <code>Bearer</code></td><td>Envoi de chaque article avec un prompt système imposant une réponse JSON ; Groq renvoie un résumé (≤ 280 caractères), une catégorie et une criticité.</td></tr>
+            <tr><td>F4</td><td>Make → GitHub</td><td>HTTPS REST (<code>GET</code> puis <code>PUT /repos/…/contents</code>), contenu en base64</td><td>Publication du fichier <code>data/veille.json</code> : chaque mise à jour devient un commit horodaté et traçable.</td></tr>
+            <tr><td>F5</td><td>GitHub → GitHub Pages</td><td>Déploiement automatique</td><td>Le push régénère le site statique et le diffuse en HTTPS.</td></tr>
+            <tr><td>F6</td><td>Navigateur → GitHub Pages</td><td>HTTPS GET, JSON</td><td>Le script <code>veille-cnil.js</code> charge le JSON (sans cache) et construit les cartes via le DOM (pas d'<code>innerHTML</code> sur les données → anti‑XSS).</td></tr>
+            <tr><td>F7</td><td>Make → Administrateur</td><td>E‑mail</td><td>Flux d'alerte : en cas d'échec d'un module, la route d'erreur envoie une notification.</td></tr>
+        </tbody>
+    </table>
+
+    <h3>Format des données échangées</h3>
+    <p>Requête envoyée à Groq (flux F3) :</p>
+    <pre>POST https://api.groq.com/openai/v1/chat/completions
+Authorization: Bearer ************ (stockée dans Make)
+{
+  "model": "openai/gpt-oss-20b",
+  "temperature": 0.2,
+  "response_format": { "type": "json_object" },
+  "messages": [
+    { "role": "system", "content": "Tu es un analyste en cybersécurité et conformité RGPD. ... réponds UNIQUEMENT avec un objet JSON {resume, categorie, criticite}" },
+    { "role": "user",   "content": "Titre : {{title}}\nDescription : {{description}}" }
+  ]
+}</pre>
+    <p>Fichier publié dans le dépôt et lu par le portfolio (flux F4 / F6) :</p>
+    <pre>{
+  "meta": {
+    "generatedAt": "2026-12-15T18:00:04Z",
+    "source": "https://www.cnil.fr/fr/rss.xml",
+    "model": "openai/gpt-oss-20b",
+    "pipeline": "Make — scénario Veille CNIL",
+    "executionId": "{{executionId Make}}",
+    "status": "success",
+    "count": 6
+  },
+  "items": [
+    {
+      "title": "Cybersécurité : la CNIL met en demeure la DGFiP",
+      "date": "2026-12-…",
+      "url": "https://www.cnil.fr/fr/…",
+      "summary": "Résumé généré par Groq…",
+      "category": "Sanction",
+      "criticality": "haute"
+    }
+  ]
+}</pre>
+
+    <h3>Choix d'architecture</h3>
+    <ul>
+        <li><strong>Pas d'appel à l'IA depuis le navigateur</strong> : la clé Groq ne peut pas être exposée dans un site public, et le coût/quotas resteraient incontrôlés.</li>
+        <li><strong>Fichier statique versionné</strong> : le site reste rapide, fonctionne même si Make ou Groq sont indisponibles (il affiche la dernière version) et l'historique Git sert d'archive de la veille.</li>
+        <li><strong>Pas de problème CORS</strong> : le JSON est servi par le même domaine que le portfolio.</li>
+    </ul>
+
+    <!-- ===================================================== 4 -->
+    <h2><span class="num">04</span>Contrôle du fonctionnement par les logs</h2>
+    <p>
+        Chaque maillon produit ses propres traces. En les croisant, on peut vérifier qu'une
+        exécution a eu lieu, qu'elle a réussi, et localiser précisément l'étape en défaut.
+    </p>
+
+    <div class="diagram">
+        <pre class="mermaid">
+flowchart LR
+    L1["① Historique Make<br/>(History du scénario)"] --> L2["② Logs Groq<br/>(console.groq.com › Logs / Usage)"]
+    L2 --> L3["③ Commits GitHub<br/>(historique de data/veille.json)"]
+    L3 --> L4["④ Déploiements Pages<br/>(onglet Actions)"]
+    L4 --> L5["⑤ Console navigateur<br/>+ meta.generatedAt affiché"]
+        </pre>
+        <p class="caption">Figure 3 — Chaîne de contrôle : une trace par maillon</p>
+    </div>
+
+    <table>
+        <thead><tr><th>Niveau</th><th>Où consulter</th><th>Ce que l'on contrôle</th></tr></thead>
+        <tbody>
+            <tr><td>① Make</td><td>Scénario › <em>History</em> (chaque exécution, détail module par module avec entrées/sorties)</td><td>Date et durée de l'exécution, statut <span class="ok">Success</span> / <span class="warn">Warning</span> / <span class="err">Error</span>, nombre d'opérations, nombre d'articles lus, code HTTP renvoyé par Groq et GitHub. Les exécutions en échec sont aussi listées dans <em>Incomplete executions</em>.</td></tr>
+            <tr><td>② Groq</td><td>console.groq.com › <em>Logs</em> et <em>Usage</em></td><td>Chaque requête au modèle (horodatage, modèle, tokens, latence, statut). Permet de détecter un quota atteint (HTTP 429) ou une clé révoquée (HTTP 401).</td></tr>
+            <tr><td>③ GitHub</td><td>Historique du fichier <code>data/veille.json</code> (commits « veille: maj auto … »)</td><td>Preuve horodatée de chaque publication et différences entre deux versions (diff) : on voit quels articles sont apparus.</td></tr>
+            <tr><td>④ GitHub Pages</td><td>Dépôt › <em>Actions</em> › pages-build-deployment</td><td>Le déploiement qui suit chaque commit a réussi et le site est à jour.</td></tr>
+            <tr><td>⑤ Navigateur</td><td>Barre d'état de la section Veille + Outils de développement › Console / Réseau</td><td><code>[Veille CNIL] Flux chargé {generatedAt, executionId, model, status, count}</code> ou <code>[Veille CNIL] Erreur de chargement</code>. L'onglet Réseau montre le code HTTP de <code>veille.json</code>.</td></tr>
+        </tbody>
+    </table>
+
+    <h3>Exemple de lecture croisée des logs</h3>
+    <pre><span class="ok">[Make]   15/12/2026 18:00:01  Scénario « Veille CNIL »   Success   38 opérations   9,4 s</span>
+         ├─ RSS        200  6 bundles
+         ├─ HTTP Groq  200 ×6   (≈ 0,6 s / appel)
+         ├─ GET GitHub 200  sha=4f1c…
+         └─ PUT GitHub 200  commit a91e…
+[Groq]   15/12/2026 18:00:02 → 18:00:06   openai/gpt-oss-20b   6 requêtes   200
+[GitHub] a91e…  "veille: maj auto 2026-12-15T18:00:04Z (6 articles)"
+[Pages]  pages-build-deployment  ✓ 31 s
+[Client] [Veille CNIL] Flux chargé {generatedAt: "2026-12-15T18:00:04Z", executionId: "…", status: "success", count: 6}
+
+<span class="err">[Make]   16/12/2026 00:00:01  Scénario « Veille CNIL »   Error</span>
+         └─ HTTP Groq  429 Too Many Requests  → route d'erreur : Break (3 essais) + e‑mail
+<span class="warn">→ Aucun commit ce créneau : le site continue d'afficher la version de 18:00 (meta.generatedAt inchangé).</span></pre>
+
+    <h3>Indicateurs de bon fonctionnement</h3>
+    <ul>
+        <li><code>meta.generatedAt</code> (affiché dans la barre d'état du site) a moins de 6 h.</li>
+        <li>Le dernier commit sur <code>data/veille.json</code> correspond à la dernière exécution Make réussie (même horodatage, même <code>executionId</code>).</li>
+        <li>Aucune exécution dans <em>Incomplete executions</em> et aucun e‑mail d'alerte reçu.</li>
+        <li>La consommation Groq (Usage) reste stable : ~6 requêtes par exécution, 4 exécutions par jour.</li>
+    </ul>
+
+    <h3>Sécurité</h3>
+    <ul>
+        <li>Clé Groq et jeton GitHub (fine‑grained, droit <em>Contents: write</em> sur ce seul dépôt) stockés dans les connexions Make, jamais dans le dépôt public.</li>
+        <li>Données affichées avec <code>textContent</code> et URL filtrées (<code>http/https</code> uniquement) pour empêcher toute injection.</li>
+        <li>En cas de fuite d'une clé : révocation dans la console Groq / GitHub, puis mise à jour de la connexion Make.</li>
+    </ul>
+</main>
+
+<script type="module">
+    import mermaid from 'https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs';
+    mermaid.initialize({
+        startOnLoad: true,
+        theme: 'dark',
+        securityLevel: 'strict',
+        themeVariables: {
+            background: '#0b0f17',
+            primaryColor: '#101622',
+            primaryBorderColor: '#00d4ff',
+            primaryTextColor: '#f1f5f9',
+            lineColor: '#64748b',
+            fontFamily: 'Inter, sans-serif'
+        }
+    });
+</script>
+</body>
+</html>

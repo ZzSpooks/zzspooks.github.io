@@ -1,0 +1,299 @@
+{
+  "name": "Veille CNIL – RSS + Groq → portfolio",
+  "flow": [
+    {
+      "id": 1,
+      "module": "rss:ActionReadArticles",
+      "version": 4,
+      "parameters": {
+        "include": []
+      },
+      "mapper": {
+        "url": "https://www.cnil.fr/fr/rss.xml",
+        "maxResults": "6",
+        "gzip": true
+      },
+      "metadata": {
+        "designer": {
+          "x": 0,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 2,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": false,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "serializeUrl": false,
+        "method": "post",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer COLLER_ICI_CLE_GROQ"
+          }
+        ],
+        "qs": [],
+        "bodyType": "raw",
+        "parseResponse": true,
+        "authUser": "",
+        "authPass": "",
+        "timeout": "",
+        "shareCookies": false,
+        "ca": "",
+        "rejectUnauthorized": true,
+        "followRedirect": true,
+        "useQuerystring": false,
+        "gzip": true,
+        "useMtls": false,
+        "followAllRedirects": false,
+        "contentType": "application/json",
+        "data": "{\"model\": \"openai/gpt-oss-20b\", \"temperature\": 0.2, \"response_format\": {\"type\": \"json_object\"}, \"messages\": [{\"role\": \"system\", \"content\": \"Tu es un analyste en cybersécurité et conformité RGPD. Pour l'article CNIL fourni, réponds UNIQUEMENT avec un objet JSON de la forme {\\\"resume\\\": string (2 phrases max, 280 caractères max, en français), \\\"categorie\\\": une valeur parmi [\\\"RGPD\\\", \\\"Cybersécurité\\\", \\\"Sanction\\\", \\\"Recommandation\\\", \\\"Institutionnel\\\"], \\\"criticite\\\": une valeur parmi [\\\"faible\\\", \\\"moyenne\\\", \\\"haute\\\"]}.\"}, {\"role\": \"user\", \"content\": \"Titre : {{replace(replace(1.title; \"/[\\u0022\\u005C]/g\"; \"'\"); \"/\\s+/g\"; \" \")}} - Description : {{replace(replace(1.description; \"/[\\u0022\\u005C]/g\"; \"'\"); \"/\\s+/g\"; \" \")}}\"}]}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 300,
+          "y": 0
+        }
+      },
+      "onerror": [
+        {
+          "id": 20,
+          "module": "builtin:Break",
+          "version": 1,
+          "parameters": {},
+          "mapper": {
+            "count": "3",
+            "retry": true,
+            "interval": "15"
+          },
+          "metadata": {
+            "designer": {
+              "x": 300,
+              "y": 300
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "module": "json:ParseJSON",
+      "version": 1,
+      "parameters": {
+        "type": ""
+      },
+      "mapper": {
+        "json": "{{2.data.choices[1].message.content}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 600,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 4,
+      "module": "builtin:BasicAggregator",
+      "version": 1,
+      "parameters": {
+        "feeder": 1
+      },
+      "mapper": {
+        "title": "{{1.title}}",
+        "date": "{{1.dateCreated}}",
+        "url": "{{1.url}}",
+        "summary": "{{3.resume}}",
+        "category": "{{3.categorie}}",
+        "criticality": "{{3.criticite}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 900,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 5,
+      "module": "json:TransformToJSON",
+      "version": 1,
+      "parameters": {
+        "space": "2"
+      },
+      "mapper": {
+        "object": "{{4.array}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 1200,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 8,
+      "module": "util:ComposeTransformer",
+      "version": 1,
+      "parameters": {},
+      "mapper": {
+        "transformer": "{\"meta\": {\"generatedAt\": \"{{formatDate(now; \"YYYY-MM-DDTHH:mm:ssZ\")}}\", \"source\": \"https://www.cnil.fr/fr/rss.xml\", \"model\": \"openai/gpt-oss-20b\", \"pipeline\": \"Make - scénario Veille CNIL\", \"executionId\": \"{{var.scenario.executionId}}\", \"status\": \"success\", \"count\": {{length(4.array)}}}, \"items\": {{5.json}}}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 1350,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 6,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": false,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://api.github.com/repos/ZzSpooks/zzspooks.github.io/contents/data/veille.json",
+        "serializeUrl": false,
+        "method": "get",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer COLLER_ICI_TOKEN_GITHUB"
+          },
+          {
+            "name": "Accept",
+            "value": "application/vnd.github+json"
+          },
+          {
+            "name": "X-GitHub-Api-Version",
+            "value": "2022-11-28"
+          },
+          {
+            "name": "User-Agent",
+            "value": "make-veille-cnil"
+          }
+        ],
+        "qs": [],
+        "bodyType": "",
+        "parseResponse": true,
+        "authUser": "",
+        "authPass": "",
+        "timeout": "",
+        "shareCookies": false,
+        "ca": "",
+        "rejectUnauthorized": true,
+        "followRedirect": true,
+        "useQuerystring": false,
+        "gzip": true,
+        "useMtls": false,
+        "followAllRedirects": false
+      },
+      "metadata": {
+        "designer": {
+          "x": 1500,
+          "y": 0
+        }
+      }
+    },
+    {
+      "id": 7,
+      "module": "http:ActionSendData",
+      "version": 3,
+      "parameters": {
+        "handleErrors": false,
+        "useNewZLibDeCompress": true
+      },
+      "mapper": {
+        "url": "https://api.github.com/repos/ZzSpooks/zzspooks.github.io/contents/data/veille.json",
+        "serializeUrl": false,
+        "method": "put",
+        "headers": [
+          {
+            "name": "Authorization",
+            "value": "Bearer COLLER_ICI_TOKEN_GITHUB"
+          },
+          {
+            "name": "Accept",
+            "value": "application/vnd.github+json"
+          },
+          {
+            "name": "X-GitHub-Api-Version",
+            "value": "2022-11-28"
+          },
+          {
+            "name": "User-Agent",
+            "value": "make-veille-cnil"
+          }
+        ],
+        "qs": [],
+        "bodyType": "raw",
+        "parseResponse": true,
+        "authUser": "",
+        "authPass": "",
+        "timeout": "",
+        "shareCookies": false,
+        "ca": "",
+        "rejectUnauthorized": true,
+        "followRedirect": true,
+        "useQuerystring": false,
+        "gzip": true,
+        "useMtls": false,
+        "followAllRedirects": false,
+        "contentType": "application/json",
+        "data": "{\"message\": \"veille: maj auto {{formatDate(now; \"YYYY-MM-DD HH:mm\")}} ({{length(4.array)}} articles)\", \"content\": \"{{base64(8.value)}}\", \"sha\": \"{{6.data.sha}}\", \"branch\": \"main\"}"
+      },
+      "metadata": {
+        "designer": {
+          "x": 1800,
+          "y": 0
+        }
+      },
+      "onerror": [
+        {
+          "id": 21,
+          "module": "builtin:Break",
+          "version": 1,
+          "parameters": {},
+          "mapper": {
+            "count": "3",
+            "retry": true,
+            "interval": "15"
+          },
+          "metadata": {
+            "designer": {
+              "x": 1800,
+              "y": 300
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "instant": false,
+    "version": 1,
+    "scenario": {
+      "roundtrips": 1,
+      "maxErrors": 3,
+      "autoCommit": true,
+      "autoCommitTriggerLast": true,
+      "sequential": false,
+      "confidential": false,
+      "dataloss": false,
+      "dlq": true,
+      "freshVariables": false
+    },
+    "designer": {
+      "orphans": []
+    }
+  }
+}

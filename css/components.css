@@ -568,6 +568,31 @@
     margin-bottom: 12px;
 }
 
+.veille-card-top .veille-date {
+    margin-left: auto;
+}
+
+.veille-crit {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    padding: 2px 8px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-medium);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.veille-crit-moyenne {
+    color: var(--status-warning);
+    border-color: rgba(245, 158, 11, 0.4);
+}
+
+.veille-crit-haute {
+    color: var(--status-error);
+    border-color: rgba(244, 63, 94, 0.4);
+    background: var(--status-error-soft);
+}
+
 .veille-date {
     font-family: var(--font-mono);
     font-size: 0.76rem;

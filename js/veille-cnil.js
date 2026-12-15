@@ -17,7 +17,8 @@
 // rss2json, worker Cloudflare, etc.)
 // ============================================================================
 const CNIL_CONFIG = {
-    feedUrl: '', // <-- INJECTER VOTRE URL RSS / JSON ICI
+    // Fichier JSON réécrit automatiquement par le scénario Make (RSS CNIL -> Groq -> GitHub)
+    feedUrl: './data/veille.json',
     maxArticles: 6,
     sourceLabel: 'CNIL'
 };
@@ -102,12 +103,22 @@ async function loadCnilFeed() {
         renderArticles(grid, limitedArticles);
 
         if (statusText) {
-            const now = new Date().toLocaleTimeString('fr-FR', {
-                hour: '2-digit',
-                minute: '2-digit'
-            });
-            statusText.textContent = `Flux CNIL actif · ${limitedArticles.length} articles (maj ${now})`;
+            const generated = lastFeedMeta && lastFeedMeta.generatedAt
+                ? new Date(lastFeedMeta.generatedAt).toLocaleString('fr-FR', {
+                      day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
+                  })
+                : 'inconnue';
+            statusText.textContent =
+                `Make + Groq · ${limitedArticles.length} articles résumés par IA (maj ${generated})`;
         }
+        // Trace côté client, consultable dans la console du navigateur (contrôle par les logs)
+        console.info('[Veille CNIL] Flux chargé', {
+            generatedAt: lastFeedMeta?.generatedAt,
+            executionId: lastFeedMeta?.executionId,
+            model: lastFeedMeta?.model,
+            status: lastFeedMeta?.status,
+            count: limitedArticles.length
+        });
     } catch (error) {
         console.error('[Veille CNIL] Erreur de chargement :', error);
         renderErrorState(
@@ -138,6 +149,8 @@ async function loadCnilFeed() {
  * Retourner `null` laisse le composant en mode aperçu tant que rien n'est branché.
  * ============================================================================
  */
+let lastFeedMeta = null;
+
 async function fetchCustomCnilArticles() {
     // Exemple si vous utilisez un fichier JSON généré automatiquement (ex: GitHub Actions) :
     // if (!CNIL_CONFIG.feedUrl) return null;
@@ -177,14 +190,18 @@ async function fetchCustomCnilArticles() {
     }
 
     const data = await response.json();
+    lastFeedMeta = Array.isArray(data) ? null : data.meta || null;
     const list = Array.isArray(data) ? data : data.items || [];
 
     return list.map((item) => ({
         title: item.title || 'Article CNIL',
         date: item.pubDate || item.isoDate || item.date || '',
-        excerpt: stripHtmlTags(item.excerpt || item.description || item.contentSnippet || ''),
+        excerpt: stripHtmlTags(
+            item.summary || item.excerpt || item.description || item.contentSnippet || ''
+        ),
         url: sanitizeUrl(item.link || item.url || 'https://www.cnil.fr'),
-        badge: item.badge || CNIL_CONFIG.sourceLabel
+        badge: item.category || item.badge || CNIL_CONFIG.sourceLabel,
+        criticality: item.criticality || ''
     }));
 }
 
@@ -244,7 +261,15 @@ function renderArticles(container, articles) {
         }
         dateEl.textContent = formatDateFr(article.date);
 
-        metaRow.append(badge, dateEl);
+        metaRow.append(badge);
+        if (article.criticality) {
+            const crit = document.createElement('span');
+            crit.className = `veille-crit veille-crit-${String(article.criticality)
+                .normalize('NFD').replace(/[^a-z]/gi, '').toLowerCase()}`;
+            crit.textContent = `Criticité ${article.criticality}`;
+            metaRow.append(crit);
+        }
+        metaRow.append(dateEl);
 
         const title = document.createElement('h3');
         title.className = 'veille-title';
