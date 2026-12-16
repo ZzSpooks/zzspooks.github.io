@@ -1,32 +1,54 @@
 /**
- * veille-cnil.js — Composant Veille Technologique (Flux RSS CNIL)
+ * veille-cnil.js — Composant Veille Technologique (Flux RSS CNIL + IA Groq)
  * ---------------------------------------------------------------------------
- * Ce module gère l'affichage dynamique des articles de veille (cybersécurité,
- * RGPD, protection des données) avec skeleton loader, gestion d'erreur et
- * rendu sécurisé contre les injections XSS.
+ * RÔLE DE CE FICHIER
+ * Afficher, dans la section « Veille » du portfolio, les dernières actualités
+ * de la CNIL (cybersécurité, RGPD, protection des données), résumées et
+ * classées par une IA.
  *
- * COMMENT BRANCHER VOTRE FLUX CNIL :
- * 1. Renseignez l'URL / chemin JSON dans `CNIL_CONFIG` (Zone 1).
- * 2. Implémentez ou adaptez `fetchCustomCnilArticles()` (Zone 2) pour parser
- *    votre XML/JSON et retourner un tableau d'objets normalisés.
+ * FONCTIONNEMENT GLOBAL DU DISPOSITIF (voir veille-architecture.html)
+ *   1. Toutes les 6 h, un scénario Make lit le flux RSS de la CNIL
+ *      (https://www.cnil.fr/fr/rss.xml).
+ *   2. Pour chaque article, Make appelle l'API Groq (modèle openai/gpt-oss-20b)
+ *      qui renvoie : un résumé court, une catégorie et un niveau de criticité.
+ *   3. Make assemble le tout dans un fichier JSON et le publie dans le dépôt
+ *      GitHub (data/veille.json) : chaque mise à jour = un commit.
+ *   4. GitHub Pages redéploie le site.
+ *   5. CE SCRIPT, exécuté dans le navigateur du visiteur, lit simplement
+ *      data/veille.json et construit les cartes.
+ *
+ * POURQUOI CE CHOIX ?
+ *   - La clé API Groq reste dans Make : elle n'est jamais exposée dans ce
+ *     code public (n'importe qui peut lire le JavaScript d'un site).
+ *   - Le visiteur ne déclenche aucun appel à l'IA : la page reste rapide et
+ *     le quota Groq n'est pas consommé à chaque visite.
+ *   - Le JSON est servi par le même domaine que le site : pas de souci CORS.
+ *
+ * CYCLE D'AFFICHAGE
+ *   squelettes de chargement -> lecture du JSON -> cartes (ou message d'erreur)
+ *
+ * SÉCURITÉ
+ *   Les textes reçus sont insérés avec `textContent` (jamais `innerHTML`) et
+ *   les liens sont filtrés (http/https uniquement) : protection contre le XSS.
  */
 
 // ============================================================================
-// [ZONE D'INJECTION 1 : CONFIGURATION DU FLUX RSS / JSON CNIL]
-// Remplacez `feedUrl` par votre endpoint (ex: './data/cnil.json', API proxy,
-// rss2json, worker Cloudflare, etc.)
+// CONFIGURATION
 // ============================================================================
 const CNIL_CONFIG = {
-    // Fichier JSON réécrit automatiquement par le scénario Make (RSS CNIL -> Groq -> GitHub)
+    // Chemin du fichier JSON réécrit automatiquement par le scénario Make
+    // (RSS CNIL -> Groq -> GitHub). Chemin relatif = même domaine que le site.
     feedUrl: './data/veille.json',
+    // Nombre maximum de cartes affichées
     maxArticles: 6,
+    // Texte du badge si un article n'a pas de catégorie
     sourceLabel: 'CNIL'
 };
 
 /**
- * Données d'aperçu affichées UNIQUEMENT tant que `CNIL_CONFIG.feedUrl` et
- * `fetchCustomCnilArticles()` ne sont pas encore connectés.
- * Elles disparaissent automatiquement dès que votre flux réel est branché.
+ * Données d'aperçu (« mode démo ») affichées UNIQUEMENT si `feedUrl` est vide.
+ * Comme `feedUrl` pointe vers data/veille.json, elles ne s'affichent plus en
+ * temps normal ; elles sont gardées comme solution de secours.
  */
 const CNIL_PREVIEW_FALLBACK = [
     {
@@ -55,6 +77,8 @@ const CNIL_PREVIEW_FALLBACK = [
     }
 ];
 
+// Au chargement de la page : on branche le bouton « Actualiser » puis on lance
+// un premier chargement du flux.
 document.addEventListener('DOMContentLoaded', () => {
     const refreshBtn = document.getElementById('veille-refresh-btn');
     if (refreshBtn) {
@@ -65,20 +89,29 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /**
- * Orchestre le cycle de chargement : Skeleton -> Fetch/Parsing -> Rendu ou Erreur
+ * Fonction principale : orchestre tout le cycle de chargement.
+ *   1. affiche des cartes « squelettes » animées pendant l'attente ;
+ *   2. récupère les articles (fetchCustomCnilArticles) ;
+ *   3. affiche les cartes, un état vide ou un message d'erreur ;
+ *   4. met à jour la barre d'état et écrit une trace dans la console.
+ * Appelée au chargement de la page et à chaque clic sur « Actualiser ».
  */
 async function loadCnilFeed() {
+    // Conteneur des cartes et texte d'état (définis dans index.html)
     const grid = document.getElementById('veille-grid');
     const statusText = document.getElementById('veille-status-text');
 
+    // Si la section n'existe pas sur la page, on ne fait rien
     if (!grid) return;
 
+    // Étape 1 : squelettes de chargement
     renderSkeletons(grid, CNIL_CONFIG.maxArticles);
     if (statusText) {
         statusText.textContent = 'Synchronisation du flux RSS CNIL...';
     }
 
     try {
+        // Étape 2 : lecture de data/veille.json (peut lever une erreur réseau)
         const articles = await fetchCustomCnilArticles();
 
         if (articles === null) {
@@ -91,6 +124,7 @@ async function loadCnilFeed() {
             return;
         }
 
+        // Le fichier existe mais ne contient aucun article
         if (!Array.isArray(articles) || articles.length === 0) {
             renderEmptyState(grid);
             if (statusText) {
@@ -99,9 +133,13 @@ async function loadCnilFeed() {
             return;
         }
 
+        // Étape 3 : affichage des cartes (limité à maxArticles)
         const limitedArticles = articles.slice(0, CNIL_CONFIG.maxArticles);
         renderArticles(grid, limitedArticles);
 
+        // Étape 4 : barre d'état. On affiche la date de génération écrite par
+        // Make (meta.generatedAt) : si elle date de plus de 6 h, c'est que le
+        // scénario n'a pas tourné -> premier indice à vérifier dans les logs Make.
         if (statusText) {
             const generated = lastFeedMeta && lastFeedMeta.generatedAt
                 ? new Date(lastFeedMeta.generatedAt).toLocaleString('fr-FR', {
@@ -111,7 +149,9 @@ async function loadCnilFeed() {
             statusText.textContent =
                 `Make + Groq · ${limitedArticles.length} articles résumés par IA (maj ${generated})`;
         }
-        // Trace côté client, consultable dans la console du navigateur (contrôle par les logs)
+        // Trace côté client (contrôle par les logs) : visible dans
+        // Safari › Développement › Console. L'executionId permet de retrouver
+        // l'exécution correspondante dans l'historique du scénario Make.
         console.info('[Veille CNIL] Flux chargé', {
             generatedAt: lastFeedMeta?.generatedAt,
             executionId: lastFeedMeta?.executionId,
@@ -120,6 +160,9 @@ async function loadCnilFeed() {
             count: limitedArticles.length
         });
     } catch (error) {
+        // Fichier introuvable (404), réseau coupé ou JSON invalide :
+        // on garde une trace dans la console et on affiche un message clair
+        // avec un bouton « Réessayer », au lieu d'une section vide.
         console.error('[Veille CNIL] Erreur de chargement :', error);
         renderErrorState(
             grid,
@@ -133,66 +176,60 @@ async function loadCnilFeed() {
 
 /**
  * ============================================================================
- * [ZONE D'INJECTION 2 : RÉCUPÉRATION & PARSING DU FLUX RSS / JSON CNIL]
+ * RÉCUPÉRATION DU FICHIER data/veille.json PRODUIT PAR MAKE
  * ----------------------------------------------------------------------------
- * Remplacez le corps de cette fonction par votre propre script de parsing.
- * Format attendu en retour (Promise<Array<Article>>) :
- * [
- *   {
- *     title:   string, // Titre de l'article
- *     date:    string, // Date ISO ou timestamp parseable par `new Date()`
- *     excerpt: string, // Résumé / description nettoyée (sans HTML)
- *     url:     string, // Lien vers l'article sur cnil.fr
- *     badge:   string  // Optionnel, défaut : 'CNIL'
- *   }
- * ]
- * Retourner `null` laisse le composant en mode aperçu tant que rien n'est branché.
+ * Structure du fichier écrit par Make :
+ * {
+ *   "meta": {                      // informations sur l'exécution Make
+ *     "generatedAt": "2026-…Z",    // date/heure de génération
+ *     "model": "openai/gpt-oss-20b",
+ *     "executionId": "…",          // identifiant de l'exécution Make
+ *     "status": "success",
+ *     "count": 6
+ *   },
+ *   "items": [                     // un objet par article CNIL
+ *     {
+ *       "title": "…",              // titre (venant du flux RSS)
+ *       "date": "…",               // date de publication (RSS)
+ *       "url": "https://www.cnil.fr/…",
+ *       "summary": "…",            // résumé écrit par Groq
+ *       "category": "Sanction",    // catégorie choisie par Groq
+ *       "criticality": "haute"     // faible / moyenne / haute (Groq)
+ *     }
+ *   ]
+ * }
+ * La fonction renvoie un tableau d'articles « normalisés » (mêmes noms de
+ * champs quel que soit le format reçu), ou `null` si aucun flux n'est configuré.
  * ============================================================================
  */
+
+// Dernières métadonnées lues (meta), réutilisées pour la barre d'état et les logs
 let lastFeedMeta = null;
 
 async function fetchCustomCnilArticles() {
-    // Exemple si vous utilisez un fichier JSON généré automatiquement (ex: GitHub Actions) :
-    // if (!CNIL_CONFIG.feedUrl) return null;
-    // const response = await fetch(CNIL_CONFIG.feedUrl, { cache: 'no-store' });
-    // if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    // const rawData = await response.json();
-    //
-    // return rawData.items.map((item) => ({
-    //     title: item.title,
-    //     date: item.pubDate || item.isoDate || item.date,
-    //     excerpt: stripHtmlTags(item.description || item.contentSnippet || ''),
-    //     url: item.link || item.url,
-    //     badge: 'CNIL'
-    // }));
-
-    // Exemple si vous parsez directement du XML RSS via DOMParser :
-    // const response = await fetch(CNIL_CONFIG.feedUrl);
-    // if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    // const xmlText = await response.text();
-    // const xmlDoc = new DOMParser().parseFromString(xmlText, 'application/xml');
-    // const items = Array.from(xmlDoc.querySelectorAll('item'));
-    // return items.map((item) => ({
-    //     title: item.querySelector('title')?.textContent?.trim() ?? 'Sans titre',
-    //     date: item.querySelector('pubDate')?.textContent?.trim() ?? '',
-    //     excerpt: stripHtmlTags(item.querySelector('description')?.textContent ?? ''),
-    //     url: item.querySelector('link')?.textContent?.trim() ?? 'https://www.cnil.fr',
-    //     badge: 'CNIL'
-    // }));
-
+    // Pas d'URL configurée -> mode aperçu
     if (!CNIL_CONFIG.feedUrl) {
         return null;
     }
 
+    // Requête HTTP GET vers data/veille.json.
+    // `cache: 'no-store'` force le navigateur à relire la dernière version
+    // publiée par Make au lieu d'une copie en cache.
     const response = await fetch(CNIL_CONFIG.feedUrl, { cache: 'no-store' });
     if (!response.ok) {
+        // ex. 404 si le fichier n'existe pas : géré par le catch de loadCnilFeed
         throw new Error(`Erreur HTTP ${response.status}`);
     }
 
+    // Conversion du texte reçu en objet JavaScript
     const data = await response.json();
+
+    // On accepte deux formats : { meta, items } (format Make) ou un simple tableau
     lastFeedMeta = Array.isArray(data) ? null : data.meta || null;
     const list = Array.isArray(data) ? data : data.items || [];
 
+    // Normalisation : chaque article est converti au format attendu par
+    // renderArticles(). Les `||` donnent une valeur de repli si un champ manque.
     return list.map((item) => ({
         title: item.title || 'Article CNIL',
         date: item.pubDate || item.isoDate || item.date || '',
@@ -206,7 +243,8 @@ async function fetchCustomCnilArticles() {
 }
 
 /**
- * Affiche N cartes Skeleton Loader pendant le chargement
+ * Affiche N cartes « squelettes » (rectangles gris animés) pendant le
+ * chargement, pour que la mise en page ne saute pas à l'arrivée des données.
  */
 function renderSkeletons(container, count = 6) {
     container.innerHTML = '';
@@ -235,7 +273,12 @@ function renderSkeletons(container, count = 6) {
 }
 
 /**
- * Rendu DOM sécurisé (anti-XSS) des articles CNIL
+ * Construit une carte par article.
+ * Chaque élément est créé avec document.createElement et rempli avec
+ * `textContent` : même si un titre ou un résumé contenait du code HTML ou
+ * JavaScript, il serait affiché comme du texte et jamais exécuté (anti-XSS).
+ * Contenu d'une carte : catégorie (badge), criticité, date, titre, résumé
+ * IA et lien vers l'article original sur cnil.fr.
  */
 function renderArticles(container, articles) {
     container.innerHTML = '';
@@ -262,6 +305,9 @@ function renderArticles(container, articles) {
         dateEl.textContent = formatDateFr(article.date);
 
         metaRow.append(badge);
+        // Pastille de criticité attribuée par Groq. La classe CSS dépend de la
+        // valeur (accents retirés) : veille-crit-faible / -moyenne / -haute,
+        // ce qui donne une couleur différente (voir css/components.css).
         if (article.criticality) {
             const crit = document.createElement('span');
             crit.className = `veille-crit veille-crit-${String(article.criticality)
@@ -285,7 +331,8 @@ function renderArticles(container, articles) {
         const link = document.createElement('a');
         link.className = 'veille-link';
         link.href = sanitizeUrl(article.url);
-        link.target = '_blank';
+        link.target = '_blank'; // ouvre l'article dans un nouvel onglet
+        // noopener : la page ouverte ne peut pas manipuler notre onglet
         link.rel = 'noopener noreferrer';
         link.textContent = 'Lire l’article source ';
 
@@ -349,7 +396,11 @@ function renderEmptyState(container) {
     container.appendChild(box);
 }
 
-/* Helpers utilitaires */
+/* ==========================================================================
+   Fonctions utilitaires
+   ========================================================================== */
+
+// Convertit une date ISO (ex. 2026-12-15T13:00:00+01:00) en « 15 déc. 2026 »
 function formatDateFr(dateValue) {
     if (!dateValue) return 'Date inconnue';
     const parsed = new Date(dateValue);
@@ -362,6 +413,9 @@ function formatDateFr(dateValue) {
     });
 }
 
+// Retire les balises HTML d'un texte et compacte les espaces.
+// Le div temporaire n'est jamais ajouté à la page : il sert seulement à
+// extraire le texte brut.
 function stripHtmlTags(html) {
     if (!html) return '';
     const temp = document.createElement('div');
@@ -369,6 +423,9 @@ function stripHtmlTags(html) {
     return (temp.textContent || temp.innerText || '').replace(/\s+/g, ' ').trim();
 }
 
+// N'accepte que les liens http:// ou https:// : bloque par exemple les liens
+// « javascript:… » qui pourraient exécuter du code au clic.
+// En cas de lien invalide, renvoie le site de la CNIL.
 function sanitizeUrl(url) {
     try {
         const parsed = new URL(url, window.location.origin);
@@ -381,11 +438,13 @@ function sanitizeUrl(url) {
     return 'https://www.cnil.fr';
 }
 
+// Petite pause (en millisecondes), utilisée pour le mode aperçu
 function wait(ms) {
     return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// API publique optionnelle pour faciliter l'intégration d'un script externe
+// Fonctions exposées globalement : permettent par exemple de relancer le
+// chargement depuis la console du navigateur avec VeilleCNIL.reload()
 window.VeilleCNIL = {
     reload: loadCnilFeed,
     renderArticles: (articles) => {
