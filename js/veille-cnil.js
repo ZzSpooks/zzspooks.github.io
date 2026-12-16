@@ -39,6 +39,9 @@ const CNIL_CONFIG = {
     // Chemin du fichier JSON réécrit automatiquement par le scénario Make
     // (RSS CNIL -> Groq -> GitHub). Chemin relatif = même domaine que le site.
     feedUrl: './data/veille.json',
+    // Copie de secours (dernière version valide), jamais modifiée par Make.
+    // Utilisée si veille.json est vide, illisible ou introuvable.
+    backupUrl: './data/veille-backup.json',
     // Nombre maximum de cartes affichées
     maxArticles: 6,
     // Texte du badge si un article n'a pas de catégorie
@@ -146,8 +149,9 @@ async function loadCnilFeed() {
                       day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit'
                   })
                 : 'inconnue';
-            statusText.textContent =
-                `Make + Groq · ${limitedArticles.length} articles résumés par IA (maj ${generated})`;
+            statusText.textContent = usedBackupFeed
+                ? `Make + Groq · ${limitedArticles.length} articles (copie de secours du ${generated})`
+                : `Make + Groq · ${limitedArticles.length} articles résumés par IA (maj ${generated})`;
         }
         // Trace côté client (contrôle par les logs) : visible dans
         // Safari › Développement › Console. L'executionId permet de retrouver
@@ -157,6 +161,7 @@ async function loadCnilFeed() {
             executionId: lastFeedMeta?.executionId,
             model: lastFeedMeta?.model,
             status: lastFeedMeta?.status,
+            source: usedBackupFeed ? 'sauvegarde' : 'flux Make',
             count: limitedArticles.length
         });
     } catch (error) {
@@ -205,6 +210,39 @@ async function loadCnilFeed() {
 
 // Dernières métadonnées lues (meta), réutilisées pour la barre d'état et les logs
 let lastFeedMeta = null;
+// Vrai si les articles affichés viennent de la copie de secours
+let usedBackupFeed = false;
+
+/**
+ * Télécharge un fichier JSON de veille et renvoie sa liste d'articles.
+ * Lève une erreur si le fichier est introuvable, vide, invalide ou sans
+ * article : c'est ce qui déclenche le repli sur la copie de secours.
+ */
+async function readFeedFile(url) {
+    // `cache: 'no-store'` force le navigateur à relire la dernière version
+    // publiée par Make au lieu d'une copie en cache.
+    const response = await fetch(url, { cache: 'no-store' });
+    if (!response.ok) {
+        throw new Error(`Erreur HTTP ${response.status} sur ${url}`);
+    }
+
+    // On lit d'abord le texte brut : un fichier vide (0 octet) est détecté
+    // explicitement au lieu de provoquer une erreur JSON peu claire.
+    const text = await response.text();
+    if (!text.trim()) {
+        throw new Error(`Fichier vide : ${url}`);
+    }
+
+    const data = JSON.parse(text);
+
+    // On accepte deux formats : { meta, items } (format Make) ou un simple tableau
+    const list = Array.isArray(data) ? data : data.items || [];
+    if (list.length === 0) {
+        throw new Error(`Aucun article dans ${url}`);
+    }
+
+    return { list, meta: Array.isArray(data) ? null : data.meta || null };
+}
 
 async function fetchCustomCnilArticles() {
     // Pas d'URL configurée -> mode aperçu
@@ -212,21 +250,23 @@ async function fetchCustomCnilArticles() {
         return null;
     }
 
-    // Requête HTTP GET vers data/veille.json.
-    // `cache: 'no-store'` force le navigateur à relire la dernière version
-    // publiée par Make au lieu d'une copie en cache.
-    const response = await fetch(CNIL_CONFIG.feedUrl, { cache: 'no-store' });
-    if (!response.ok) {
-        // ex. 404 si le fichier n'existe pas : géré par le catch de loadCnilFeed
-        throw new Error(`Erreur HTTP ${response.status}`);
+    let feed;
+    try {
+        // Cas normal : le fichier publié par Make
+        feed = await readFeedFile(CNIL_CONFIG.feedUrl);
+        usedBackupFeed = false;
+    } catch (error) {
+        // Le fichier Make est inutilisable : on le signale dans la console
+        // (contrôle par les logs) puis on affiche la copie de secours.
+        // Si la copie de secours échoue aussi, l'erreur remonte au catch de
+        // loadCnilFeed qui affiche le message d'erreur.
+        console.warn('[Veille CNIL] Flux principal inutilisable, repli sur la sauvegarde :', error.message);
+        feed = await readFeedFile(CNIL_CONFIG.backupUrl);
+        usedBackupFeed = true;
     }
 
-    // Conversion du texte reçu en objet JavaScript
-    const data = await response.json();
-
-    // On accepte deux formats : { meta, items } (format Make) ou un simple tableau
-    lastFeedMeta = Array.isArray(data) ? null : data.meta || null;
-    const list = Array.isArray(data) ? data : data.items || [];
+    lastFeedMeta = feed.meta;
+    const list = feed.list;
 
     // Normalisation : chaque article est converti au format attendu par
     // renderArticles(). Les `||` donnent une valeur de repli si un champ manque.
