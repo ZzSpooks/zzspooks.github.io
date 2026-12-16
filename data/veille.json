@@ -1,13 +1,4 @@
 {
-  "meta": {
-    "generatedAt": "2026-12-15T18:12:12+00:00",
-    "source": "https://www.cnil.fr/fr/rss.xml",
-    "model": "openai/gpt-oss-20b",
-    "pipeline": "Bootstrap local (équivalent du scénario Make)",
-    "executionId": "bootstrap",
-    "status": "success",
-    "count": 6
-  },
   "items": [
     {
       "title": "Rapport social unique",

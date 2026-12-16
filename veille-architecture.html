@@ -88,8 +88,9 @@
     <h2><span class="num">01</span>Schéma d'infrastructure / d'architecture</h2>
     <p>
         Le dispositif repose sur cinq briques, toutes en SaaS : aucune machine n'est à administrer.
-        La clé API Groq et le jeton GitHub restent stockés <strong>uniquement dans Make</strong>
-        (connexions chiffrées) ; ils n'apparaissent jamais dans le code public du portfolio.
+        La clé API Groq et le jeton GitHub sont stockés <strong>uniquement dans Make</strong>,
+        dans l'en-tête <code>Authorization</code> des modules HTTP du scénario (compte Make
+        protégé par mot de passe) ; ils n'apparaissent jamais dans le code public du portfolio.
     </p>
     <div class="diagram">
         <pre class="mermaid">
@@ -318,9 +319,9 @@ flowchart LR
 
     <h3>Sécurité</h3>
     <ul>
-        <li>Clé Groq et jeton GitHub (fine‑grained, droit <em>Contents: write</em> sur ce seul dépôt) stockés dans les connexions Make, jamais dans le dépôt public.</li>
+        <li>Clé Groq et jeton GitHub (fine‑grained, droit <em>Contents: write</em> sur ce seul dépôt) saisis dans les en-têtes des modules HTTP du scénario Make, jamais dans le dépôt public. Limite : ils y sont visibles en clair par toute personne ayant accès au compte Make. Amélioration possible : les déplacer dans un <em>keychain</em> Make (stockage dédié aux secrets, masqué dans l'interface).</li>
         <li>Données affichées avec <code>textContent</code> et URL filtrées (<code>http/https</code> uniquement) pour empêcher toute injection.</li>
-        <li>En cas de fuite d'une clé : révocation dans la console Groq / GitHub, puis mise à jour de la connexion Make.</li>
+        <li>En cas de fuite d'une clé : révocation dans la console Groq / GitHub, puis remplacement de la valeur dans l'en-tête du module HTTP concerné dans Make.</li>
     </ul>
 </main>
 
